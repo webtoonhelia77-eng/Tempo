@@ -37,19 +37,19 @@ jobs:
         env:
           CI: '1'
 
-      - name: Build debug APK
+      - name: Build standalone release APK
         run: |
           cd android
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 
       - name: Prepare APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk tempo-android-debug.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk tempo-android.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: tempo-android-apk
-          path: tempo-android-debug.apk
+          path: tempo-android.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -58,8 +58,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: android-build-${{ github.run_number }}
         run: |
-          gh release create "$TAG" tempo-android-debug.apk \
-            --title "Tempo Android test $TAG" \
-            --notes "APK Android installable pour tester Tempo. Il s’agit d’un build de test." \
+          gh release create "$TAG" tempo-android.apk \
+            --title "Tempo Android autonome $TAG" \
+            --notes "APK Android autonome de test, avec le code de l’application intégré." \
             --prerelease \
             --target "$GITHUB_SHA"

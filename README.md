@@ -10,6 +10,8 @@ Lecteur mobile de fichiers audio MP3 et de vidéos MP4, construit avec Expo et R
 - Création, modification et suppression de playlists conservées sur l’appareil
 - Lecture audio avec pause, reprise, avance/recul de 15 secondes et recherche
 - Lecture successive des pistes d’une playlist, audio ou vidéo
+- Boucle du morceau en cours ou boucle complète de la playlist
+- Lecture audio en arrière-plan et contrôles sur l’écran de verrouillage Android
 - Lecture vidéo avec commandes natives
 - Lecture locale : les fichiers ne sont pas envoyés à un serveur
 

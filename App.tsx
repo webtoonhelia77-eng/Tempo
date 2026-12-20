@@ -1,5 +1,9 @@
 import { StatusBar } from 'expo-status-bar';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import {
+  setAudioModeAsync,
+  useAudioPlayer,
+  useAudioPlayerStatus,
+} from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as MediaLibrary from 'expo-media-library';
@@ -24,6 +28,7 @@ type MediaFile = {
   size?: number;
 };
 type Filter = 'all' | MediaKind;
+type LoopMode = 'off' | 'track' | 'playlist';
 type Playlist = {
   id: string;
   name: string;
@@ -86,6 +91,7 @@ export default function App() {
   const [playlistName, setPlaylistName] = useState('');
   const [draftTrackUris, setDraftTrackUris] = useState<string[]>([]);
   const [isScanning, setIsScanning] = useState(false);
+  const [loopMode, setLoopMode] = useState<LoopMode>('off');
   const player = useAudioPlayer(null);
   const audioStatus = useAudioPlayerStatus(player);
   const videoPlayer = useVideoPlayer(null);
@@ -109,6 +115,18 @@ export default function App() {
       if (item.kind === 'audio') {
         videoPlayer.pause();
         player.replace(item.uri);
+        player.setActiveForLockScreen(
+          true,
+          { title: item.name, artist: 'Tempo · Fichier local' },
+          {
+            showSeekBackward: true,
+            showSeekForward: true,
+            showNextTrack: playlistId !== null,
+            showPreviousTrack: playlistId !== null,
+            seekBackwardIntervalSeconds: 15,
+            seekForwardIntervalSeconds: 15,
+          },
+        );
         player.play();
       } else {
         player.pause();
@@ -118,6 +136,15 @@ export default function App() {
     },
     [player, videoPlayer],
   );
+
+  useEffect(() => {
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+      interruptionMode: 'doNotMix',
+      allowsRecording: false,
+    });
+  }, []);
 
   const scanDownloads = useCallback(async () => {
     if (Platform.OS !== 'android') {
@@ -314,24 +341,50 @@ export default function App() {
         return;
       }
       lastFinishedUri.current = selectedUri;
+      if (loopMode === 'track') {
+        const track =
+          playlists
+            .flatMap((playlist) => playlist.tracks)
+            .find((item) => item.uri === selectedUri) ??
+          mediaFiles.find((item) => item.uri === selectedUri);
+        if (track) {
+          playMedia(track, playingPlaylistId);
+          return;
+        }
+      }
       const playlist = playlists.find((item) => item.id === playingPlaylistId);
       const currentIndex = playlist?.tracks.findIndex((item) => item.uri === selectedUri) ?? -1;
-      const nextTrack = playlist?.tracks[currentIndex + 1];
+      const nextTrack =
+        playlist?.tracks[currentIndex + 1] ??
+        (loopMode === 'playlist' ? playlist?.tracks[0] : undefined);
       if (nextTrack) playMedia(nextTrack, playingPlaylistId);
     });
     return () => subscription.remove();
-  }, [playMedia, player, playingPlaylistId, playlists, selectedUri]);
+  }, [loopMode, mediaFiles, playMedia, player, playingPlaylistId, playlists, selectedUri]);
 
   useEffect(() => {
     const subscription = videoPlayer.addListener('playToEnd', () => {
         if (!playingPlaylistId || !selectedUri) return;
+        if (loopMode === 'track') {
+          const track =
+            playlists
+              .flatMap((playlist) => playlist.tracks)
+              .find((item) => item.uri === selectedUri) ??
+            mediaFiles.find((item) => item.uri === selectedUri);
+          if (track) {
+            playMedia(track, playingPlaylistId);
+            return;
+          }
+        }
         const playlist = playlists.find((item) => item.id === playingPlaylistId);
         const currentIndex = playlist?.tracks.findIndex((item) => item.uri === selectedUri) ?? -1;
-        const nextTrack = playlist?.tracks[currentIndex + 1];
+        const nextTrack =
+          playlist?.tracks[currentIndex + 1] ??
+          (loopMode === 'playlist' ? playlist?.tracks[0] : undefined);
         if (nextTrack) playMedia(nextTrack, playingPlaylistId);
     });
     return () => subscription.remove();
-  }, [playMedia, playingPlaylistId, playlists, selectedUri, videoPlayer]);
+  }, [loopMode, mediaFiles, playMedia, playingPlaylistId, playlists, selectedUri, videoPlayer]);
 
   const importMedia = async () => {
     try {
@@ -753,6 +806,38 @@ export default function App() {
                     style={styles.skipButton}
                   >
                     <Text style={styles.skipText}>↶15</Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      loopMode === 'off'
+                        ? 'Activer la boucle'
+                        : loopMode === 'track'
+                          ? 'Activer la boucle de playlist'
+                          : 'Désactiver la boucle'
+                    }
+                    onPress={() =>
+                      setLoopMode((current) =>
+                        current === 'off'
+                          ? 'track'
+                          : current === 'track'
+                            ? 'playlist'
+                            : 'off',
+                      )
+                    }
+                    style={[
+                      styles.loopButton,
+                      loopMode !== 'off' && styles.loopButtonActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.loopGlyph,
+                        loopMode !== 'off' && styles.loopGlyphActive,
+                      ]}
+                    >
+                      {loopMode === 'off' ? '↻' : loopMode === 'track' ? '↻1' : '↻P'}
+                    </Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -1216,7 +1301,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 28,
+    gap: 18,
     marginTop: 15,
   },
   skipButton: {
@@ -1229,6 +1314,27 @@ const styles = StyleSheet.create({
     color: '#C5C2C5',
     fontSize: 13,
     fontWeight: '600',
+  },
+  loopButton: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    borderColor: '#3A3A43',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loopButtonActive: {
+    backgroundColor: '#292932',
+    borderColor: '#F17859',
+  },
+  loopGlyph: {
+    color: '#A8A6B1',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  loopGlyphActive: {
+    color: '#F17859',
   },
   playButton: {
     width: 58,

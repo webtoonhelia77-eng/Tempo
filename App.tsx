@@ -77,6 +77,17 @@ function normalizeFolderName(name: string) {
   return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
 
+function getNextPlaylistTrack(
+  playlist: Playlist,
+  currentUri: string,
+  loopMode: LoopMode,
+): MediaFile | null {
+  const currentIndex = playlist.tracks.findIndex((item) => item.uri === currentUri);
+  if (currentIndex < 0) return null;
+  return playlist.tracks[currentIndex + 1] ??
+    (loopMode === 'playlist' ? playlist.tracks[0] ?? null : null);
+}
+
 export default function App() {
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([]);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
@@ -95,6 +106,15 @@ export default function App() {
   const player = useAudioPlayer(null);
   const audioStatus = useAudioPlayerStatus(player);
   const videoPlayer = useVideoPlayer(null);
+  const playbackQueue = useRef({
+    loopMode,
+    mediaFiles,
+    playingPlaylistId,
+    playlists,
+    selectedUri,
+  });
+  const awaitingAudioStart = useRef(false);
+  const lastFinishedUri = useRef<string | null>(null);
   const selectedMedia =
     mediaFiles.find((item) => item.uri === selectedUri) ??
     playlists.flatMap((playlist) => playlist.tracks).find((item) => item.uri === selectedUri) ??
@@ -110,6 +130,13 @@ export default function App() {
 
   const playMedia = useCallback(
     (item: MediaFile, playlistId: string | null = null) => {
+      playbackQueue.current = {
+        ...playbackQueue.current,
+        playingPlaylistId: playlistId,
+        selectedUri: item.uri,
+      };
+      lastFinishedUri.current = null;
+      awaitingAudioStart.current = item.kind === 'audio';
       setSelectedUri(item.uri);
       setPlayingPlaylistId(playlistId);
       if (item.kind === 'audio') {
@@ -325,66 +352,85 @@ export default function App() {
     playMedia(playlist.tracks[0], playlist.id);
   };
 
-  const lastFinishedUri = useRef<string | null>(null);
+  useEffect(() => {
+    playbackQueue.current = {
+      loopMode,
+      mediaFiles,
+      playingPlaylistId,
+      playlists,
+      selectedUri,
+    };
+  }, [loopMode, mediaFiles, playingPlaylistId, playlists, selectedUri]);
 
   useEffect(() => {
     const subscription = player.addListener('playbackStatusUpdate', (status) => {
+      const { loopMode: currentLoopMode, mediaFiles: currentMediaFiles, playingPlaylistId: currentPlaylistId, playlists: currentPlaylists, selectedUri: currentUri } =
+        playbackQueue.current;
+      if (!currentUri) return;
+
+      const currentTrack =
+        currentPlaylists
+          .flatMap((playlist) => playlist.tracks)
+          .find((item) => item.uri === currentUri) ??
+        currentMediaFiles.find((item) => item.uri === currentUri);
+      if (currentTrack?.kind !== 'audio') return;
+
       if (!status.didJustFinish) {
+        awaitingAudioStart.current = false;
         lastFinishedUri.current = null;
         return;
       }
-      if (
-        !playingPlaylistId ||
-        !selectedUri ||
-        lastFinishedUri.current === selectedUri
-      ) {
+      if (awaitingAudioStart.current || lastFinishedUri.current === currentUri) {
         return;
       }
-      lastFinishedUri.current = selectedUri;
-      if (loopMode === 'track') {
+      lastFinishedUri.current = currentUri;
+
+      if (currentLoopMode === 'track') {
         const track =
-          playlists
+          currentPlaylists
             .flatMap((playlist) => playlist.tracks)
-            .find((item) => item.uri === selectedUri) ??
-          mediaFiles.find((item) => item.uri === selectedUri);
+            .find((item) => item.uri === currentUri) ??
+          currentMediaFiles.find((item) => item.uri === currentUri);
         if (track) {
-          playMedia(track, playingPlaylistId);
+          playMedia(track, currentPlaylistId);
           return;
         }
       }
-      const playlist = playlists.find((item) => item.id === playingPlaylistId);
-      const currentIndex = playlist?.tracks.findIndex((item) => item.uri === selectedUri) ?? -1;
-      const nextTrack =
-        playlist?.tracks[currentIndex + 1] ??
-        (loopMode === 'playlist' ? playlist?.tracks[0] : undefined);
-      if (nextTrack) playMedia(nextTrack, playingPlaylistId);
+      if (!currentPlaylistId) return;
+      const playlist = currentPlaylists.find((item) => item.id === currentPlaylistId);
+      const nextTrack = playlist
+        ? getNextPlaylistTrack(playlist, currentUri, currentLoopMode)
+        : null;
+      if (nextTrack) playMedia(nextTrack, currentPlaylistId);
     });
     return () => subscription.remove();
-  }, [loopMode, mediaFiles, playMedia, player, playingPlaylistId, playlists, selectedUri]);
+  }, [playMedia, player]);
 
   useEffect(() => {
     const subscription = videoPlayer.addListener('playToEnd', () => {
-        if (!playingPlaylistId || !selectedUri) return;
-        if (loopMode === 'track') {
-          const track =
-            playlists
-              .flatMap((playlist) => playlist.tracks)
-              .find((item) => item.uri === selectedUri) ??
-            mediaFiles.find((item) => item.uri === selectedUri);
-          if (track) {
-            playMedia(track, playingPlaylistId);
-            return;
-          }
+      const { loopMode: currentLoopMode, mediaFiles: currentMediaFiles, playingPlaylistId: currentPlaylistId, playlists: currentPlaylists, selectedUri: currentUri } =
+        playbackQueue.current;
+      if (!currentUri) return;
+      if (currentLoopMode === 'track') {
+        const track =
+          currentPlaylists
+            .flatMap((playlist) => playlist.tracks)
+            .find((item) => item.uri === currentUri) ??
+          currentMediaFiles.find((item) => item.uri === currentUri);
+        if (track) {
+          playMedia(track, currentPlaylistId);
+          return;
         }
-        const playlist = playlists.find((item) => item.id === playingPlaylistId);
-        const currentIndex = playlist?.tracks.findIndex((item) => item.uri === selectedUri) ?? -1;
-        const nextTrack =
-          playlist?.tracks[currentIndex + 1] ??
-          (loopMode === 'playlist' ? playlist?.tracks[0] : undefined);
-        if (nextTrack) playMedia(nextTrack, playingPlaylistId);
+      }
+      if (!currentPlaylistId) return;
+      const playlist = currentPlaylists.find((item) => item.id === currentPlaylistId);
+      const nextTrack = playlist
+        ? getNextPlaylistTrack(playlist, currentUri, currentLoopMode)
+        : null;
+      if (nextTrack) playMedia(nextTrack, currentPlaylistId);
     });
     return () => subscription.remove();
-  }, [loopMode, mediaFiles, playMedia, playingPlaylistId, playlists, selectedUri, videoPlayer]);
+  }, [playMedia, videoPlayer]);
 
   const importMedia = async () => {
     try {
@@ -798,6 +844,42 @@ export default function App() {
                   <Text style={styles.timeText}>{formatTime(audioStatus.currentTime)}</Text>
                   <Text style={styles.timeText}>{formatTime(audioStatus.duration)}</Text>
                 </View>
+                <View style={styles.loopModes}>
+                  {([
+                    ['off', 'Désactivée'],
+                    ['track', 'Morceau'],
+                    ['playlist', 'Playlist'],
+                  ] as const).map(([mode, label]) => (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={`Répétition ${label.toLowerCase()}`}
+                      accessibilityState={{ selected: loopMode === mode }}
+                      key={mode}
+                      onPress={() => setLoopMode(mode)}
+                      style={[
+                        styles.loopOption,
+                        loopMode === mode && styles.loopOptionActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.loopGlyph,
+                          loopMode === mode && styles.loopGlyphActive,
+                        ]}
+                      >
+                        ↻
+                      </Text>
+                      <Text
+                        style={[
+                          styles.loopOptionText,
+                          loopMode === mode && styles.loopOptionTextActive,
+                        ]}
+                      >
+                        {label}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
                 <View style={styles.controls}>
                   <Pressable
                     accessibilityRole="button"
@@ -806,38 +888,6 @@ export default function App() {
                     style={styles.skipButton}
                   >
                     <Text style={styles.skipText}>↶15</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      loopMode === 'off'
-                        ? 'Activer la boucle'
-                        : loopMode === 'track'
-                          ? 'Activer la boucle de playlist'
-                          : 'Désactiver la boucle'
-                    }
-                    onPress={() =>
-                      setLoopMode((current) =>
-                        current === 'off'
-                          ? 'track'
-                          : current === 'track'
-                            ? 'playlist'
-                            : 'off',
-                      )
-                    }
-                    style={[
-                      styles.loopButton,
-                      loopMode !== 'off' && styles.loopButtonActive,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.loopGlyph,
-                        loopMode !== 'off' && styles.loopGlyphActive,
-                      ]}
-                    >
-                      {loopMode === 'off' ? '↻' : loopMode === 'track' ? '↻1' : '↻P'}
-                    </Text>
                   </Pressable>
                   <Pressable
                     accessibilityRole="button"
@@ -1315,26 +1365,42 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  loopButton: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1,
-    borderColor: '#3A3A43',
+  loopModes: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 16,
+  },
+  loopOption: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 5,
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: 17,
+    borderWidth: 1,
+    borderColor: '#3A3A43',
   },
-  loopButtonActive: {
+  loopOptionActive: {
     backgroundColor: '#292932',
     borderColor: '#F17859',
   },
   loopGlyph: {
     color: '#A8A6B1',
-    fontSize: 12,
+    fontSize: 15,
     fontWeight: '700',
   },
   loopGlyphActive: {
     color: '#F17859',
+  },
+  loopOptionText: {
+    color: '#A8A6B1',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  loopOptionTextActive: {
+    color: '#F6F2EE',
   },
   playButton: {
     width: 58,

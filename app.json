@@ -24,7 +24,16 @@
     },
     "plugins": [
       "expo-audio",
-      "expo-video"
+      "expo-video",
+      [
+        "expo-media-library",
+        {
+          "granularPermissions": [
+            "audio",
+            "video"
+          ]
+        }
+      ]
     ]
   }
 }

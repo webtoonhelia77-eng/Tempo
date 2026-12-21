@@ -1,11 +1,12 @@
 import { StatusBar } from 'expo-status-bar';
-import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import * as DocumentPicker from 'expo-document-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -43,6 +44,32 @@ export default function App() {
   const player = useAudioPlayer(null);
   const audioStatus = useAudioPlayerStatus(player);
   const videoPlayer = useVideoPlayer(null);
+
+  useEffect(() => {
+    let active = true;
+    void setAudioModeAsync({
+      playsInSilentMode: true,
+      shouldPlayInBackground: true,
+    }).catch((error: unknown) => {
+      if (active) {
+        Alert.alert(
+          'Audio indisponible',
+          error instanceof Error ? error.message : 'Le mode audio n’a pas pu être activé.',
+        );
+      }
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (audioStatus.error) {
+      Alert.alert('Lecture impossible', audioStatus.error);
+    }
+  }, [audioStatus.error]);
+
   const selectedMedia = mediaFiles.find((item) => item.uri === selectedUri) ?? null;
   const visibleMedia = useMemo(
     () => mediaFiles.filter((item) => filter === 'all' || item.kind === filter),
@@ -121,15 +148,18 @@ export default function App() {
   };
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.topBar}>
           <View style={styles.brand}>
             <View style={styles.brandMark}><Text style={styles.brandGlyph}>♫</Text></View>
             <Text style={styles.brandName}>tempo</Text>
           </View>
-          <Text style={styles.localBadge}>LECTEUR LOCAL</Text>
+          <View style={styles.localBadge}>
+            <View style={styles.localBadgeDot} />
+            <Text style={styles.localBadgeText}>LECTEUR LOCAL</Text>
+          </View>
         </View>
 
         <View style={styles.intro}>
@@ -286,7 +316,7 @@ export default function App() {
         )}
         <Text style={styles.footer}>Vos fichiers restent sur votre appareil.</Text>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
@@ -296,9 +326,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#11131A',
   },
   content: {
-    paddingTop: 58,
+    paddingTop: 18,
     paddingHorizontal: 22,
-    paddingBottom: 38,
+    paddingBottom: 28,
   },
   topBar: {
     flexDirection: 'row',
@@ -330,6 +360,21 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
   },
   localBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 12,
+    backgroundColor: '#1C1D25',
+  },
+  localBadgeDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: '#8DD6A8',
+  },
+  localBadgeText: {
     color: '#A8A6B1',
     fontSize: 9,
     fontWeight: '700',

@@ -27,8 +27,10 @@ type MediaFile = {
   name: string;
   kind: MediaKind;
   size?: number;
+  addedAt?: number;
 };
 type Filter = 'all' | MediaKind;
+type SortMode = 'title' | 'added';
 type LoopMode = 'off' | 'track' | 'playlist';
 type Playlist = {
   id: string;
@@ -37,6 +39,13 @@ type Playlist = {
 };
 
 const PLAYLISTS_STORAGE_KEY = 'tempo.playlists.v1';
+const ARTWORK_PALETTES = [
+  { background: '#24344A', accent: '#7AB8C8', shade: '#5762A5' },
+  { background: '#48333B', accent: '#E59C78', shade: '#AA596B' },
+  { background: '#263F3B', accent: '#9CCB97', shade: '#548A87' },
+  { background: '#3D3551', accent: '#C4A5E8', shade: '#6F78BD' },
+  { background: '#4B4030', accent: '#E1C17A', shade: '#B16F55' },
+] as const;
 
 function isMediaFile(value: unknown): value is MediaFile {
   if (!value || typeof value !== 'object') return false;
@@ -45,7 +54,8 @@ function isMediaFile(value: unknown): value is MediaFile {
     typeof file.uri === 'string' &&
     typeof file.name === 'string' &&
     (file.kind === 'audio' || file.kind === 'video') &&
-    (file.size === undefined || typeof file.size === 'number')
+    (file.size === undefined || typeof file.size === 'number') &&
+    (file.addedAt === undefined || typeof file.addedAt === 'number')
   );
 }
 
@@ -74,6 +84,49 @@ function getMediaKind(name: string): MediaKind | null {
   return null;
 }
 
+function getArtworkPalette(name: string) {
+  let hash = 0;
+  for (let index = 0; index < name.length; index += 1) {
+    hash = (hash * 31 + name.charCodeAt(index)) >>> 0;
+  }
+  return ARTWORK_PALETTES[hash % ARTWORK_PALETTES.length];
+}
+
+function getArtworkMonogram(name: string) {
+  const title = name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
+  const initials = title
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((word) => word.charAt(0))
+    .join('')
+    .toUpperCase();
+  return initials || 'MP';
+}
+
+function TrackArtwork({ item, large = false }: { item: MediaFile; large?: boolean }) {
+  const palette = getArtworkPalette(item.name);
+  return (
+    <View
+      accessible={false}
+      style={[
+        styles.trackArtwork,
+        large && styles.largeArtwork,
+        { backgroundColor: palette.background },
+      ]}
+    >
+      <View pointerEvents="none" style={[styles.artworkOrb, { backgroundColor: palette.accent }]} />
+      <View pointerEvents="none" style={[styles.artworkStripe, { backgroundColor: palette.shade }]} />
+      <Text style={[styles.artworkInitials, large && styles.largeArtworkInitials]}>
+        {getArtworkMonogram(item.name)}
+      </Text>
+      <Text style={[styles.artworkType, large && styles.largeArtworkType]}>
+        {item.kind === 'audio' ? 'MP3' : 'MP4'}
+      </Text>
+    </View>
+  );
+}
+
 function normalizeFolderName(name: string) {
   return name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 }
@@ -93,6 +146,7 @@ export default function App() {
   const [mediaFiles, setMediaFiles] = useState<MediaFile[]>([]);
   const [selectedUri, setSelectedUri] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>('all');
+  const [sortMode, setSortMode] = useState<SortMode>('added');
   const [progressWidth, setProgressWidth] = useState(0);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(null);
@@ -121,10 +175,18 @@ export default function App() {
     playlists.flatMap((playlist) => playlist.tracks).find((item) => item.uri === selectedUri) ??
     null;
   const selectedPlaylist = playlists.find((item) => item.id === selectedPlaylistId) ?? null;
-  const visibleMedia = useMemo(
-    () => mediaFiles.filter((item) => filter === 'all' || item.kind === filter),
-    [filter, mediaFiles],
-  );
+  const visibleMedia = useMemo(() => {
+    const filtered = mediaFiles.filter((item) => filter === 'all' || item.kind === filter);
+    return filtered.sort((first, second) => {
+      if (sortMode === 'title') {
+        return first.name.localeCompare(second.name, 'fr', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+      }
+      return (second.addedAt ?? 0) - (first.addedAt ?? 0);
+    });
+  }, [filter, mediaFiles, sortMode]);
   const progress = audioStatus.duration
     ? Math.min(audioStatus.currentTime / audioStatus.duration, 1)
     : 0;
@@ -232,13 +294,14 @@ export default function App() {
       const downloadedAssets = (await Promise.all(
         downloadAlbums.map((album) => album.getAssets()),
       )).flat();
+      const addedAt = Date.now();
       const downloadedFiles = await Promise.all(
         downloadedAssets.map(async (asset): Promise<MediaFile | null> => {
           const name = await asset.getFilename();
           const kind = getMediaKind(name);
           if (!kind) return null;
           const uri = await asset.getUri();
-          return { uri, name, kind };
+          return { uri, name, kind, addedAt };
         }),
       );
       const supportedFiles = downloadedFiles.filter((item): item is MediaFile => item !== null);
@@ -463,6 +526,7 @@ export default function App() {
 
       const imported: MediaFile[] = [];
       const unsupported: string[] = [];
+      const addedAt = Date.now();
 
       for (const asset of result.assets) {
         const kind = getMediaKind(asset.name);
@@ -475,6 +539,7 @@ export default function App() {
           name: asset.name,
           kind,
           size: asset.size,
+          addedAt,
         });
       }
 
@@ -619,6 +684,27 @@ export default function App() {
                 })}
               </View>
             </View>
+            <View style={styles.sortRow}>
+              <Text style={styles.sortLabel}>TRIER PAR</Text>
+              <View style={styles.sortOptions}>
+                {([
+                  ['added', 'Ajout récent'],
+                  ['title', 'Titre A–Z'],
+                ] as const).map(([mode, label]) => (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: sortMode === mode }}
+                    key={mode}
+                    onPress={() => setSortMode(mode)}
+                    style={[styles.sortOption, sortMode === mode && styles.sortOptionActive]}
+                  >
+                    <Text style={[styles.sortOptionText, sortMode === mode && styles.sortOptionTextActive]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
             {Platform.OS === 'android' && (
               <Pressable
                 accessibilityRole="button"
@@ -660,9 +746,7 @@ export default function App() {
                         pressed && styles.pressed,
                       ]}
                     >
-                      <View style={[styles.trackArtwork, item.kind === 'video' && styles.videoArtwork]}>
-                        <Text style={styles.trackArtworkText}>{item.kind === 'audio' ? '♫' : '▶'}</Text>
-                      </View>
+                      <TrackArtwork item={item} />
                       <View style={styles.trackInfo}>
                         <Text numberOfLines={1} style={styles.trackName}>{item.name}</Text>
                         <Text style={styles.trackMeta}>
@@ -710,9 +794,7 @@ export default function App() {
                       onPress={() => toggleDraftTrack(item.uri)}
                       style={[styles.trackRow, isIncluded && styles.trackRowSelected]}
                     >
-                      <View style={[styles.trackArtwork, item.kind === 'video' && styles.videoArtwork]}>
-                        <Text style={styles.trackArtworkText}>{item.kind === 'audio' ? '♫' : '▶'}</Text>
-                      </View>
+                      <TrackArtwork item={item} />
                       <Text numberOfLines={1} style={[styles.trackName, styles.draftTrackName]}>
                         {item.name}
                       </Text>
@@ -774,9 +856,7 @@ export default function App() {
                       onPress={() => playMedia(item, selectedPlaylist.id)}
                       style={styles.playlistTrackButton}
                     >
-                      <View style={[styles.trackArtwork, item.kind === 'video' && styles.videoArtwork]}>
-                        <Text style={styles.trackArtworkText}>{item.kind === 'audio' ? '♫' : '▶'}</Text>
-                      </View>
+                      <TrackArtwork item={item} />
                       <View style={styles.trackInfo}>
                         <Text numberOfLines={1} style={styles.trackName}>{item.name}</Text>
                         <Text style={styles.trackMeta}>{`PISTE ${index + 1}`}</Text>
@@ -866,9 +946,7 @@ export default function App() {
               />
             ) : (
               <>
-                <View style={styles.nowPlayingArtwork}>
-                  <Text style={styles.nowPlayingGlyph}>♫</Text>
-                </View>
+                <TrackArtwork item={selectedMedia} large />
                 <Text numberOfLines={1} style={styles.nowPlayingTitle}>{selectedMedia.name}</Text>
                 <Text style={styles.nowPlayingArtist}>Fichier local</Text>
                 <Pressable
@@ -1180,6 +1258,43 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 3,
   },
+  sortRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: -2,
+    marginBottom: 13,
+    gap: 8,
+  },
+  sortLabel: {
+    color: '#777984',
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 1.1,
+  },
+  sortOptions: {
+    flexDirection: 'row',
+    gap: 4,
+    padding: 3,
+    borderRadius: 13,
+    backgroundColor: '#1C1D25',
+  },
+  sortOption: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
+  },
+  sortOptionActive: {
+    backgroundColor: '#39313A',
+  },
+  sortOptionText: {
+    color: '#8E8D97',
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  sortOptionTextActive: {
+    color: '#F6F2EE',
+  },
   filters: {
     flexDirection: 'row',
     gap: 5,
@@ -1253,14 +1368,65 @@ const styles = StyleSheet.create({
     backgroundColor: '#39313A',
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+    overflow: 'hidden',
   },
-  videoArtwork: {
-    backgroundColor: '#26333A',
+  artworkOrb: {
+    position: 'absolute',
+    top: -12,
+    right: -9,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    opacity: 0.82,
+  },
+  artworkStripe: {
+    position: 'absolute',
+    left: 10,
+    bottom: -19,
+    width: 13,
+    height: 72,
+    borderRadius: 7,
+    opacity: 0.75,
+    transform: [{ rotate: '32deg' }],
+  },
+  artworkInitials: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    letterSpacing: 0.7,
+    zIndex: 1,
   },
   trackArtworkText: {
     color: '#F17859',
     fontSize: 21,
     fontWeight: '700',
+  },
+  artworkType: {
+    position: 'absolute',
+    right: 4,
+    bottom: 4,
+    color: '#FFFFFF',
+    fontSize: 6,
+    fontWeight: '700',
+    letterSpacing: 0.5,
+    opacity: 0.82,
+  },
+  largeArtwork: {
+    alignSelf: 'center',
+    width: 174,
+    height: 174,
+    borderRadius: 25,
+    marginBottom: 18,
+  },
+  largeArtworkInitials: {
+    fontSize: 54,
+    letterSpacing: 2,
+  },
+  largeArtworkType: {
+    right: 12,
+    bottom: 10,
+    fontSize: 10,
   },
   trackInfo: {
     flex: 1,
@@ -1416,21 +1582,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1.2,
-  },
-  nowPlayingArtwork: {
-    alignSelf: 'center',
-    width: 174,
-    height: 174,
-    borderRadius: 25,
-    backgroundColor: '#45343B',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 18,
-  },
-  nowPlayingGlyph: {
-    color: '#F17859',
-    fontSize: 74,
-    fontWeight: '700',
   },
   nowPlayingTitle: {
     color: '#F6F2EE',

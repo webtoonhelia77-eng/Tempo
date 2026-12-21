@@ -13,6 +13,7 @@ import {
   Alert,
   Platform,
   Pressable,
+  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -165,13 +166,31 @@ export default function App() {
   );
 
   useEffect(() => {
+    let active = true;
     void setAudioModeAsync({
       playsInSilentMode: true,
       shouldPlayInBackground: true,
       interruptionMode: 'doNotMix',
       allowsRecording: false,
+    }).catch((error: unknown) => {
+      if (active) {
+        Alert.alert(
+          'Audio indisponible',
+          error instanceof Error ? error.message : 'Le mode audio n’a pas pu être activé.',
+        );
+      }
     });
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  useEffect(() => {
+    if (audioStatus.error) {
+      Alert.alert('Lecture impossible', audioStatus.error);
+    }
+  }, [audioStatus.error]);
 
   const scanDownloads = useCallback(async () => {
     if (Platform.OS !== 'android') {
@@ -502,21 +521,42 @@ export default function App() {
   };
 
   return (
-    <View style={styles.screen}>
+    <SafeAreaView style={styles.screen}>
       <StatusBar style="light" />
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.topBar}>
           <View style={styles.brand}>
             <View style={styles.brandMark}><Text style={styles.brandGlyph}>♫</Text></View>
             <Text style={styles.brandName}>tempo</Text>
           </View>
-          <Text style={styles.localBadge}>LECTEUR LOCAL</Text>
+          <View style={styles.localBadge}>
+            <View style={styles.localBadgeDot} />
+            <Text style={styles.localBadgeText}>LECTEUR LOCAL</Text>
+          </View>
         </View>
 
         <View style={styles.intro}>
-          <Text style={styles.eyebrow}>VOTRE MUSIQUE, VOTRE MOMENT</Text>
-          <Text style={styles.title}>Tout à portée{'\n'}de lecture.</Text>
-          <Text style={styles.subtitle}>Écoutez vos MP3 et regardez vos vidéos MP4.</Text>
+          <View style={styles.introHeader}>
+            <Text style={styles.eyebrow}>TON ESPACE SONORE</Text>
+            <View style={styles.heroMark}>
+              <Text style={styles.heroMarkGlyph}>♫</Text>
+            </View>
+          </View>
+          <Text style={styles.title}>Ta musique,{'\n'}à ton rythme.</Text>
+          <Text style={styles.subtitle}>
+            Retrouve tes fichiers, crée tes playlists et écoute sans interruption.
+          </Text>
+          <View style={styles.heroStats}>
+            <View style={styles.heroStat}>
+              <Text style={styles.heroStatValue}>{mediaFiles.length}</Text>
+              <Text style={styles.heroStatLabel}>FICHIERS</Text>
+            </View>
+            <View style={styles.heroStatDivider} />
+            <View style={styles.heroStat}>
+              <Text style={styles.heroStatValue}>{playlists.length}</Text>
+              <Text style={styles.heroStatLabel}>PLAYLISTS</Text>
+            </View>
+          </View>
         </View>
 
         <Pressable
@@ -914,19 +954,19 @@ export default function App() {
         )}
         <Text style={styles.footer}>Vos fichiers restent sur votre appareil.</Text>
       </ScrollView>
-    </View>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#11131A',
+    backgroundColor: '#0F1016',
   },
   content: {
-    paddingTop: 58,
-    paddingHorizontal: 22,
-    paddingBottom: 38,
+    paddingTop: 12,
+    paddingHorizontal: 20,
+    paddingBottom: 28,
   },
   topBar: {
     flexDirection: 'row',
@@ -958,42 +998,119 @@ const styles = StyleSheet.create({
     letterSpacing: -0.6,
   },
   localBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: '#1C1D25',
+    borderWidth: 1,
+    borderColor: '#2A2B35',
+  },
+  localBadgeDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+    backgroundColor: '#8DD6A8',
+  },
+  localBadgeText: {
     color: '#A8A6B1',
     fontSize: 9,
     fontWeight: '700',
     letterSpacing: 1.6,
   },
   intro: {
-    marginTop: 45,
-    marginBottom: 25,
+    marginTop: 26,
+    marginBottom: 18,
+    padding: 20,
+    borderRadius: 25,
+    backgroundColor: '#1A1B24',
+    borderWidth: 1,
+    borderColor: '#2D2E39',
+    overflow: 'hidden',
+  },
+  introHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  heroMark: {
+    width: 44,
+    height: 44,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#3A2D35',
+  },
+  heroMarkGlyph: {
+    color: '#F17859',
+    fontSize: 25,
+    fontWeight: '700',
   },
   eyebrow: {
     color: '#F17859',
     fontSize: 10,
     fontWeight: '700',
     letterSpacing: 1.8,
-    marginBottom: 12,
   },
   title: {
     color: '#F6F2EE',
-    fontSize: 39,
+    fontSize: 32,
     fontWeight: '700',
-    lineHeight: 43,
-    letterSpacing: -1.5,
+    lineHeight: 37,
+    letterSpacing: -1.1,
+    marginTop: 15,
   },
   subtitle: {
     color: '#A8A6B1',
-    fontSize: 14,
-    marginTop: 12,
+    fontSize: 13,
+    lineHeight: 19,
+    marginTop: 9,
+  },
+  heroStats: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 18,
+    marginTop: 20,
+    paddingTop: 15,
+    borderTopWidth: 1,
+    borderTopColor: '#30313B',
+  },
+  heroStat: {
+    minWidth: 78,
+  },
+  heroStatValue: {
+    color: '#F6F2EE',
+    fontSize: 18,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  heroStatLabel: {
+    color: '#8E8D97',
+    fontSize: 9,
+    fontWeight: '700',
+    letterSpacing: 1.2,
+    marginTop: 3,
+  },
+  heroStatDivider: {
+    height: 30,
+    width: 1,
+    backgroundColor: '#3A3B46',
   },
   importButton: {
     backgroundColor: '#F17859',
-    minHeight: 54,
-    borderRadius: 16,
+    minHeight: 58,
+    borderRadius: 18,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 9,
+    shadowColor: '#F17859',
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
   },
   importIcon: {
     color: '#17151A',
@@ -1279,6 +1396,8 @@ const styles = StyleSheet.create({
     padding: 18,
     borderRadius: 23,
     backgroundColor: '#1C1D25',
+    borderWidth: 1,
+    borderColor: '#2D2E39',
   },
   playerHeader: {
     flexDirection: 'row',
